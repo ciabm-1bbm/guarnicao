@@ -15,6 +15,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { login, abrirNavegador, fecharAvisos, salvarDiagnostico } = require('./e193-login');
 
 const USER = process.env.E193_USER;
 const PASS = process.env.E193_PASS;
@@ -22,10 +23,6 @@ const PASS = process.env.E193_PASS;
 const URL_BASE = 'https://e193.cbm.rs.gov.br/index.php';
 const BBM = '1';                            // 1º BBM no seletor de batalhão
 const SAIDA = 'dados/PAINEL_MES_ATUAL.csv';
-
-// Identifica o robô como um Chrome comum (muitos sites recusam o "headless").
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-           '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 if (!USER || !PASS) {
   console.error('ERRO: faltam variáveis E193_USER ou E193_PASS.');
@@ -37,109 +34,30 @@ const iso = d => `${d.getFullYear()}-${doisDig(d.getMonth() + 1)}-${doisDig(d.ge
 const hoje = new Date();
 const primeiroDoMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
 
-async function salvarDiagnostico(page, motivo) {
-  try {
-    console.log('--- DIAGNÓSTICO (' + motivo + ') ---');
-    console.log('URL atual :', page.url());
-    console.log('Título    :', await page.title());
-    const inputs = await page.$$eval('input', els =>
-      els.map(e => e.name || e.id || e.type || '?'));
-    console.log('Campos input encontrados:', JSON.stringify(inputs));
-    const texto = await page.evaluate(() =>
-      (document.body ? document.body.innerText : '').slice(0, 600));
-    console.log('Texto visível (início):\n' + texto);
-    await page.screenshot({ path: 'erro.png', fullPage: true }).catch(() => {});
-    fs.writeFileSync('erro.html', await page.content().catch(() => ''));
-    console.log('--- (foto e HTML salvos como erro.png / erro.html) ---');
-  } catch (e) {
-    console.log('Não consegui salvar o diagnóstico:', e.message);
-  }
-}
-
-// Fecha os avisos e modais que o E193 abre depois do login e que travam a
-// tela inteira. Mesmo bloco do poa.js — reaparecem, então é chamado de novo
-// a cada tentativa de navegação.
-async function fecharAvisos(page) {
-  await page.evaluate(() => {
-    try { if (typeof FecharSenha === 'function') FecharSenha(); } catch (e) {}
-    try {
-      if (window.jQuery) {
-        jQuery('.b-close').trigger('click');
-        jQuery('#popup, #aviso_deslocamento').hide();
-      }
-    } catch (e) {}
-    document.querySelectorAll('.modal.show').forEach(m => {
-      m.classList.remove('show'); m.style.display = 'none';
-    });
-    document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
-    document.body.classList.remove('modal-open');
-    document.body.style.overflow = '';
-    document.body.style.paddingRight = '';
-  }).catch(() => {});
-}
-
 (async () => {
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    timezoneId: 'America/Sao_Paulo',
-    locale: 'pt-BR',
-    userAgent: UA,
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(45000);
+  const { browser, page } = await abrirNavegador(chromium);
 
   try {
-    console.log('Abrindo o E193...');
-    await page.goto(URL_BASE, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(2000);
-    console.log('URL após abrir:', page.url(), '| Título:', await page.title());
-
-    // ----- 1) LOGIN ---------------------------------------------------------
-    // Idêntico ao poa.js: o campo de usuário se chama "login" (não "usuario"),
-    // e o "Entrar" dispara a função startE193().
-    try {
-      await page.waitForSelector('#login', { timeout: 30000 });
-    } catch (e) {
-      await salvarDiagnostico(page, 'campo de login nao apareceu');
-      throw e;
-    }
-
-    await page.fill('#login', USER);
-    await page.fill('#senha', PASS);
-    console.log('Fazendo login...');
-
-    const acionou = await page.evaluate(() => {
-      if (typeof startE193 === 'function') { startE193(); return true; }
-      return false;
-    }).catch(() => false);
-    if (!acionou) {
-      const btn = await page.$('button.btn-danger') || await page.$('button');
-      if (btn) await btn.click();
-    }
-
-    try {
-      await page.waitForFunction(
-        () => !document.querySelector('#login') || document.querySelector('#main_navbar'),
-        { timeout: 30000 }
-      );
-    } catch (e) {
-      await salvarDiagnostico(page, 'login nao avancou (confira usuario/senha nos Secrets)');
-      throw e;
-    }
-    await page.waitForTimeout(2500);
-    await fecharAvisos(page);
-    await page.waitForTimeout(1000);
+    // ----- 1) LOGIN (Keycloak, módulo compartilhado) -----------------------
+    await login(page, USER, PASS);
 
     // ----- 2) NAVEGAR ATÉ O MAPA DE CALOR POR BBM --------------------------
     console.log('Navegando para o Mapa de Calor (filtro BBM)...');
     let chegou = false;
     for (let i = 0; i < 4 && !chegou; i++) {
       await fecharAvisos(page);
-      await page.evaluate(() => {
-        if (typeof loadModulo === 'function') {
-          loadModulo('rel', '81', 'relatorios/mapa_calor/mapa_calor_bbm.php');
-        }
-      }).catch(() => {});
+      // Interface nova: cada tela tem URL própria. O loadModulo() fica de
+      // reserva para o caso de voltarem ao modelo antigo.
+      if (i === 0) {
+        await page.goto(URL_BASE + '?modulo=.%2Fmodulos%2Fgestao%2Frelatorios%2Fmapa_calor%2Fmapa_calor_bbm.php&rotina=81&complemento=',
+          { waitUntil: 'networkidle' }).catch(() => {});
+      } else {
+        await page.evaluate(() => {
+          if (typeof loadModulo === 'function') {
+            loadModulo('rel', '81', 'relatorios/mapa_calor/mapa_calor_bbm.php');
+          }
+        }).catch(() => {});
+      }
       chegou = await page.waitForSelector('#frm_param #dt_inicial', { timeout: 20000 })
         .then(() => true).catch(() => false);
     }

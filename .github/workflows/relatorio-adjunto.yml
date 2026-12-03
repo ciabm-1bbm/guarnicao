@@ -1,0 +1,92 @@
+# ============================================================================
+#  Relatório Operacional do Adjunto (1º BBM)
+#
+#  Lê do E193 as ocorrências do 1º BBM de ontem e hoje (com hora e pelotão)
+#  e publica dados/RELATORIO_ADJUNTO.json no repositório do site, de onde a
+#  página relatorio-adjunto.html monta a mensagem de WhatsApp do turno.
+#
+#  O GitHub atrasa (e às vezes pula) agendamentos, então além dos horários
+#  logo após a troca de turno há uma rodada de hora em hora. Para gerar na
+#  hora: aba Actions › "Relatório do Adjunto" › Run workflow.
+# ============================================================================
+name: Relatório do Adjunto
+
+on:
+  schedule:
+    - cron: '5 11,23 * * *'   # 08:05 e 20:05 em Brasília (UTC-3)
+    - cron: '35 * * * *'      # reforço de hora em hora
+  workflow_dispatch:
+  push:                       # TEMPORÁRIO: teste no branch
+    branches: [relatorio-adjunto]
+
+concurrency:
+  group: relatorio-adjunto
+  cancel-in-progress: false
+
+env:
+  REPO_SITE: ciabm-1bbm/site
+  ARQUIVO: dados/RELATORIO_ADJUNTO.json
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache do navegador
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Instalar o navegador Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Rodar o coletor
+        env:
+          E193_USER: ${{ secrets.E193_USER }}
+          E193_PASS: ${{ secrets.E193_PASS }}
+        run: node relatorio-adjunto.js
+
+      - name: Salvar diagnóstico (foto e HTML)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-relatorio
+          path: |
+            erro.png
+            erro.html
+          if-no-files-found: ignore
+
+      - name: Baixar o repositório do site
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REPO_SITE }}
+          token: ${{ secrets.TOKEN_SITE }}
+          path: site
+
+      - name: Publicar o JSON no site
+        run: |
+          mkdir -p "site/$(dirname "$ARQUIVO")"
+          cp "$ARQUIVO" "site/$ARQUIVO"
+          cd site
+          git config user.name  "coletor-relatorio"
+          git config user.email "actions@users.noreply.github.com"
+          git add "$ARQUIVO"
+          if git diff --staged --quiet; then
+            echo "Nada mudou desde a última coleta."
+          else
+            git commit -m "Relatório do Adjunto — $(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
+            git pull --rebase --autostash
+            git push
+          fi
