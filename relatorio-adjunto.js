@@ -129,7 +129,7 @@ async function coletarFinalizadas(page, inicio, fim) {
 
 async function coletarAbertas(page) {
   console.log('Ocorrências em andamento (oc.php)...');
-  await page.goto(URL_ABERTAS, { waitUntil: 'networkidle' });
+  await page.goto(URL_ABERTAS, { waitUntil: 'domcontentloaded' }); // a página se atualiza sozinha: nunca fica "networkidle"
   await page.waitForSelector('article', { timeout: 30000 }).catch(() => {});
   await page.waitForTimeout(1500);
 
