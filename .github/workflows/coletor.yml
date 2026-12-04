@@ -1,17 +1,31 @@
 # ============================================================================
-#  Roda o coletor automaticamente nos servidores do GitHub, sem PC ligado.
+#  Escala / guarnições de serviço (poa.html, guarnicoes.html, painel do CIOSP)
+#
+#  Roda de forma contínua: entra no E193 uma vez e reenvia a escala para a
+#  ponte a cada 2 minutos. O agendamento antigo ("a cada 5 min") era atrasado
+#  pelo GitHub em até horas. Um job dura no máximo 6 h: esta rodada dura ~5h45
+#  e chama a próxima ao terminar; o agendamento de hora em hora é só a rede de
+#  segurança (se já houver uma rodando, ele espera na fila).
 # ============================================================================
 name: Coletor E193
 
 on:
   schedule:
-    - cron: '*/5 * * * *'   # a cada 5 minutos
+    - cron: '50 * * * *'
   workflow_dispatch:         # botão "Run workflow" para testar na mão
+
+concurrency:
+  group: coletor-escala
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write             # para chamar a próxima rodada
 
 jobs:
   coletar:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 358
     steps:
       - name: Baixar o repositório
         uses: actions/checkout@v4
@@ -38,6 +52,8 @@ jobs:
           E193_USER: ${{ secrets.E193_USER }}
           E193_PASS: ${{ secrets.E193_PASS }}
           URL_PONTE: ${{ secrets.URL_PONTE }}
+          CONTINUO_MIN: '345'
+          INTERVALO_S: '120'
         run: node poa.js
 
       # Se der erro, guarda a foto da tela e o HTML para podermos ver o que houve.
@@ -50,3 +66,11 @@ jobs:
             erro.png
             erro.html
           if-no-files-found: ignore
+
+      # Emenda a próxima rodada. Só se esta terminou bem: com erro (login,
+      # E193 fora do ar), quem tenta de novo é o agendamento de hora em hora.
+      - name: Chamar a próxima rodada
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run coletor.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
