@@ -52,14 +52,8 @@ async function salvarDiagnostico(page, motivo) {
   }
 }
 
-(async () => {
-  const { browser, page } = await abrirNavegador(chromium);
-
-  try {
-    // ----- 1) LOGIN (Keycloak, módulo compartilhado) -----------------------
-    await login(page, USER, PASS);
-    await page.goto(URL_BASE, { waitUntil: 'networkidle' }).catch(() => {});
-
+// Um ciclo completo: abre a escala, filtra Porto Alegre, extrai e envia à ponte.
+async function ciclo(page) {
     // ----- 1.5) FECHAR AVISOS/MODAIS PÓS-LOGIN -----------------------------
     // O E193 às vezes mostra o modal "Dados Desatualizados" (fechado por
     // FecharSenha()) e avisos em bPopup, que travam a tela inteira. Fechamos
@@ -195,9 +189,7 @@ async function salvarDiagnostico(page, motivo) {
 
     if (!dados.length) {
       await salvarDiagnostico(page, 'tabela carregou mas nao extraiu dados');
-      console.error('Nenhum dado extraído.');
-      await browser.close();
-      process.exit(1);
+      throw new Error('Nenhum dado extraído.');
     }
 
     // ----- 6) ENVIAR PARA A PONTE ------------------------------------------
@@ -208,9 +200,59 @@ async function salvarDiagnostico(page, motivo) {
       body: JSON.stringify({ dados, timestamp_extracao: new Date().toISOString() }),
     });
     console.log(`Resposta da ponte: HTTP ${resp.status}`);
-    if (resp.status !== 200) process.exitCode = 1;
-    else console.log('✅ Sucesso!');
+    if (resp.status !== 200) throw new Error('Ponte respondeu HTTP ' + resp.status);
+    console.log(`✅ ${dados.length} registros enviados.`);
 
+}
+
+// Sessão do E193 caiu? A index.php volta a mostrar o link "Entrar" do Keycloak.
+async function sessaoCaiu(page) {
+  return page.url().includes('/sso/') ||
+    (await page.locator('a[href*="keycloak.php?action=login"]').count()) > 0;
+}
+
+const dormir = ms => new Promise(r => setTimeout(r, ms));
+
+/* Modo contínuo (CONTINUO_MIN > 0): entra uma vez e repete o ciclo a cada
+   INTERVALO_S segundos até completar CONTINUO_MIN minutos. O agendamento do
+   GitHub ("a cada 5 min") atrasava horas; rodando direto, a escala na ponte
+   fica com poucos minutos de idade. Sem CONTINUO_MIN, faz um ciclo só (como antes). */
+const CONTINUO_MIN = Number(process.env.CONTINUO_MIN || 0);
+const INTERVALO_S  = Number(process.env.INTERVALO_S || 120);
+
+(async () => {
+  const { browser, page } = await abrirNavegador(chromium);
+  const fim = Date.now() + CONTINUO_MIN * 60000;
+  let ciclos = 0, falhasSeguidas = 0;
+
+  try {
+    // ----- 1) LOGIN (Keycloak, módulo compartilhado) -----------------------
+    await login(page, USER, PASS);
+
+    do {
+      const t0 = Date.now();
+      try {
+        await page.goto(URL_BASE, { waitUntil: 'networkidle' }).catch(() => {});
+        if (await sessaoCaiu(page)) {
+          console.log('Sessão caiu — entrando de novo...');
+          await login(page, USER, PASS);
+          await page.goto(URL_BASE, { waitUntil: 'networkidle' }).catch(() => {});
+        }
+        await ciclo(page);
+        ciclos++; falhasSeguidas = 0;
+      } catch (e) {
+        falhasSeguidas++;
+        console.error(`Falha no ciclo (${falhasSeguidas} seguida[s]): ${e.message.split('\n')[0]}`);
+        if (!CONTINUO_MIN) throw e;
+        if (falhasSeguidas >= 10) throw new Error('10 falhas seguidas — encerrando a rodada');
+      }
+      if (!CONTINUO_MIN) break;
+      const espera = Math.max(5000, INTERVALO_S * 1000 - (Date.now() - t0));
+      if (Date.now() + espera >= fim) break;
+      await dormir(espera);
+    } while (Date.now() < fim);
+
+    if (CONTINUO_MIN) console.log(`Rodada encerrada: ${ciclos} ciclos.`);
   } catch (err) {
     console.error('Erro durante a coleta:', err.message);
     process.exitCode = 1;
