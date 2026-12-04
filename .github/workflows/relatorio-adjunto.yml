@@ -16,8 +16,6 @@ on:
     - cron: '5 11,23 * * *'   # 08:05 e 20:05 em Brasília (UTC-3)
     - cron: '35 * * * *'      # reforço de hora em hora
   workflow_dispatch:
-  push:                       # TEMPORÁRIO: teste no branch
-    branches: [relatorio-adjunto]
 
 concurrency:
   group: relatorio-adjunto
