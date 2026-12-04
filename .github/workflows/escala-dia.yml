@@ -4,12 +4,15 @@
 #  Grava no site dados/escalas/AAAA-MM-DD.json com a escala de cada data,
 #  para que a página mostre a guarnição que assumiu às 08h daquele dia —
 #  e não a escala do momento, que depois da meia-noite já é a do dia seguinte.
-#  Para gerar na mão: Actions › "Escala por dia" › Run workflow (pode informar
+#  Roda de hora em hora (hoje e ontem). Para gerar na mão: Actions › "Escala por dia" › Run workflow (pode informar
 #  as datas, separadas por vírgula, no formato AAAA-MM-DD).
 # ============================================================================
 name: Escala por dia
 
 on:
+  schedule:
+    - cron: '15 11 * * *'    # 08:15 em Brasília, logo após a troca do serviço
+    - cron: '40 * * * *'     # de hora em hora: hoje e ontem (pega correções de escala)
   workflow_dispatch:
     inputs:
       datas:
