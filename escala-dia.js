@@ -61,29 +61,29 @@ async function descreverFormulario(page) {
   fs.writeFileSync('erro.html', await page.content());
 }
 
-// Põe a data no campo de data do filtro. Aceita input date (AAAA-MM-DD) ou
-// texto (DD/MM/AAAA); dispara os eventos para os plugins de calendário.
+// Data Inicial e Data Final (input type=date, AAAA-MM-DD) iguais à data pedida.
 async function definirData(page, iso) {
-  const [y, m, d] = iso.split('-');
-  const ok = await page.evaluate(({ iso, br }) => {
-    const cand = [...document.querySelectorAll('input')].filter(e =>
-      e.type === 'date' || /data|dt_|dia/i.test(e.id + ' ' + e.name));
-    if (!cand.length) return null;
-    const e = cand[0];
-    e.value = e.type === 'date' ? iso : br;
-    if (window.jQuery) { try { jQuery(e).datepicker && jQuery(e).datepicker('setDate', br); } catch (x) {} }
-    e.dispatchEvent(new Event('input', { bubbles: true }));
-    e.dispatchEvent(new Event('change', { bubbles: true }));
-    return (e.id || e.name) + '=' + e.value;
-  }, { iso, br: `${d}/${m}/${y}` });
-  if (!ok) throw new Error('Campo de data não encontrado no filtro');
-  console.log('Data definida:', ok);
+  const ok = await page.evaluate((iso) => {
+    const r = [];
+    for (const id of ['dt_inicial', 'dt_final']) {
+      const e = document.getElementById(id);
+      if (!e) continue;
+      e.value = iso;
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      r.push(id + '=' + e.value);
+    }
+    return r.join(' ');
+  }, iso);
+  if (!ok) throw new Error('Campos de data (dt_inicial/dt_final) não encontrados');
+  console.log('Datas definidas:', ok);
 }
 
 async function filtrarELer(page) {
   await page.evaluate((cidade) => {
     const c = document.getElementById('id_cidade'); if (c) c.value = cidade;
-    if (typeof loadEscalas === 'function') loadEscalas();
+    const b = document.querySelector('input[value="Filtrar"]');
+    if (b) b.click(); else if (typeof loadEscalas === 'function') loadEscalas();
   }, CIDADE);
   await page.waitForFunction(() => {
     const t = document.getElementById('lista_escala');
