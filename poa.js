@@ -9,6 +9,7 @@
 
 const { chromium } = require('playwright');
 const fs = require('fs');
+const { login, abrirNavegador } = require('./e193-login');
 
 const USER      = process.env.E193_USER;
 const PASS      = process.env.E193_PASS;
@@ -52,57 +53,12 @@ async function salvarDiagnostico(page, motivo) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    timezoneId: 'America/Sao_Paulo',
-    locale: 'pt-BR',
-    userAgent: UA,
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(45000);
+  const { browser, page } = await abrirNavegador(chromium);
 
   try {
-    console.log('Abrindo o E193...');
-    await page.goto(URL_BASE, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(2000);
-
-    // Mostra sempre o que chegou (ajuda mesmo quando dá certo).
-    console.log('URL após abrir:', page.url(), '| Título:', await page.title());
-
-    // ----- 1) LOGIN ---------------------------------------------------------
-    // Nesta página o campo de usuário se chama "login" (não "usuario"),
-    // e o botão "Entrar" dispara a função startE193().
-    try {
-      await page.waitForSelector('#login', { timeout: 30000 });
-    } catch (e) {
-      await salvarDiagnostico(page, 'campo de login nao apareceu');
-      throw e;
-    }
-
-    await page.fill('#login', USER);
-    await page.fill('#senha', PASS);
-    console.log('Fazendo login...');
-
-    const acionou = await page.evaluate(() => {
-      if (typeof startE193 === 'function') { startE193(); return true; }
-      return false;
-    }).catch(() => false);
-    if (!acionou) {
-      const btn = await page.$('button.btn-danger') || await page.$('button');
-      if (btn) await btn.click();
-    }
-
-    // Espera realmente sair da tela de login.
-    try {
-      await page.waitForFunction(
-        () => !document.querySelector('#login') || document.querySelector('#main_navbar'),
-        { timeout: 30000 }
-      );
-    } catch (e) {
-      await salvarDiagnostico(page, 'login nao avancou (confira usuario/senha nos Secrets)');
-      throw e;
-    }
-    await page.waitForTimeout(2500);
+    // ----- 1) LOGIN (Keycloak, módulo compartilhado) -----------------------
+    await login(page, USER, PASS);
+    await page.goto(URL_BASE, { waitUntil: 'networkidle' }).catch(() => {});
 
     // ----- 1.5) FECHAR AVISOS/MODAIS PÓS-LOGIN -----------------------------
     // O E193 às vezes mostra o modal "Dados Desatualizados" (fechado por
