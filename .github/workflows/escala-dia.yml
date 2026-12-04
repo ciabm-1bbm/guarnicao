@@ -1,0 +1,86 @@
+# ============================================================================
+#  Escala por dia (aba "Serviço Operacional" do relatório do adjunto)
+#
+#  Grava no site dados/escalas/AAAA-MM-DD.json com a escala de cada data,
+#  para que a página mostre a guarnição que assumiu às 08h daquele dia —
+#  e não a escala do momento, que depois da meia-noite já é a do dia seguinte.
+#  Para gerar na mão: Actions › "Escala por dia" › Run workflow (pode informar
+#  as datas, separadas por vírgula, no formato AAAA-MM-DD).
+# ============================================================================
+name: Escala por dia
+
+on:
+  workflow_dispatch:
+    inputs:
+      datas:
+        description: 'Datas AAAA-MM-DD separadas por vírgula (vazio = hoje e ontem)'
+        required: false
+        default: ''
+      diag:
+        description: 'Só diagnosticar o formulário (1 = sim)'
+        required: false
+        default: '0'
+
+concurrency:
+  group: escala-dia
+  cancel-in-progress: false
+
+env:
+  REPO_SITE: ciabm-1bbm/site
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+
+      - name: Ler a escala das datas
+        env:
+          E193_USER: ${{ secrets.E193_USER }}
+          E193_PASS: ${{ secrets.E193_PASS }}
+          DATAS: ${{ github.event.inputs.datas }}
+          DIAG: ${{ github.event.inputs.diag }}
+        run: node escala-dia.js
+
+      - name: Salvar diagnóstico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-escala-dia
+          path: |
+            erro.png
+            erro.html
+          if-no-files-found: ignore
+
+      - name: Baixar o repositório do site
+        if: github.event.inputs.diag != '1'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REPO_SITE }}
+          token: ${{ secrets.TOKEN_SITE }}
+          path: site
+
+      - name: Publicar no site
+        if: github.event.inputs.diag != '1'
+        run: |
+          mkdir -p site/dados/escalas
+          cp escalas/*.json site/dados/escalas/
+          cd site
+          git config user.name  "coletor-escala-dia"
+          git config user.email "actions@users.noreply.github.com"
+          git add dados/escalas
+          if git diff --staged --quiet; then echo "Nada mudou."; else
+            git commit -m "Escala por dia — $(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
+            git pull --rebase --autostash
+            git push
+          fi
