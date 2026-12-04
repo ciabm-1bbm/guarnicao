@@ -1,0 +1,79 @@
+# ============================================================================
+#  Ocorrências em andamento (E193 › Monitoramento › Ocorrências)
+#
+#  Fica lendo o /aodc/oc.php a cada 30 s e publica dados/AODC_ATIVAS.json no
+#  branch "ao-vivo" do site. Alimenta o monitor.html (POA), o
+#  monitor.cbmrs.html (RS) e o painel do CIOSP.
+#
+#  Um job do GitHub dura no máximo 6 h. Esta rodada dura ~5h45 e, no fim,
+#  chama a próxima. O agendamento de hora em hora é a rede de segurança: se a
+#  corrente parar, ele religa (e, se já houver uma rodando, fica na fila).
+# ============================================================================
+name: Monitor de ocorrências (ao vivo)
+
+on:
+  schedule:
+    - cron: '20 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: monitor-aodc
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write          # para chamar a próxima rodada
+
+jobs:
+  monitorar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache do navegador
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Instalar o navegador Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Monitorar o oc.php
+        env:
+          E193_USER: ${{ secrets.E193_USER }}
+          E193_PASS: ${{ secrets.E193_PASS }}
+          TOKEN_SITE: ${{ secrets.TOKEN_SITE }}
+          DURACAO_MIN: '345'
+          INTERVALO_S: '30'
+        run: node monitor-aodc.js
+
+      - name: Salvar diagnóstico (foto e HTML)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-monitor
+          path: |
+            erro.png
+            erro.html
+          if-no-files-found: ignore
+
+      # Emenda a próxima rodada para não haver buraco entre uma e outra.
+      # Só quando a rodada terminou bem: se deu erro (login, E193 fora do ar),
+      # quem tenta de novo é o agendamento de hora em hora — assim um erro não
+      # vira um laço de execuções seguidas.
+      - name: Chamar a próxima rodada
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run monitor-aodc.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
