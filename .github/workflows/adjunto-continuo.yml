@@ -1,0 +1,85 @@
+# ============================================================================
+#  Adjunto contínuo — relatório do adjunto e ocorrências do mês a cada 10 min
+#
+#  O agendamento "de hora em hora" do GitHub não é garantido (em dias cheios
+#  ele pula várias execuções), e o relatório do adjunto e o Painel de Situação
+#  ficavam horas sem as ocorrências novas. Este job fica ligado ~5h45 rodando:
+#     relatorio-adjunto.js  -> dados/RELATORIO_ADJUNTO.json
+#     Ocorrencias.js        -> dados/PAINEL_MES_ATUAL.csv
+#  a cada 10 minutos, e publica os dois no branch "ao-vivo-adjunto" do site.
+#  No fim, chama a próxima rodada (sem buraco); o agendamento de hora em hora
+#  fica só como reserva, caso uma rodada caia.
+# ============================================================================
+name: Adjunto contínuo (10 min)
+
+on:
+  schedule:
+    - cron: '25 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: adjunto-continuo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write          # para chamar a próxima rodada
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+
+      - name: Coletar e publicar a cada 10 minutos
+        env:
+          E193_USER: ${{ secrets.E193_USER }}
+          E193_PASS: ${{ secrets.E193_PASS }}
+          TOKEN_SITE: ${{ secrets.TOKEN_SITE }}
+          DURACAO_MIN: '340'
+          INTERVALO_S: '600'
+        run: |
+          fim=$(( SECONDS + DURACAO_MIN * 60 ))
+          ok=0; falhas_seguidas=0
+          while [ $SECONDS -lt $fim ]; do
+            ini=$SECONDS
+            echo "::group::Ciclo $(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
+            r1=0; r2=0
+            timeout 300 node relatorio-adjunto.js || r1=$?
+            timeout 300 node Ocorrencias.js       || r2=$?
+            ./publicar-ao-vivo.sh || echo "Falha ao publicar."
+            echo "::endgroup::"
+            if [ $r1 -eq 0 ] || [ $r2 -eq 0 ]; then ok=1; falhas_seguidas=0; else falhas_seguidas=$((falhas_seguidas+1)); fi
+            # E193 fora do ar por ~1 h seguida: encerra; a reserva horária tenta de novo.
+            if [ $falhas_seguidas -ge 6 ]; then echo "6 ciclos seguidos sem dados — encerrando."; exit 1; fi
+            espera=$(( INTERVALO_S - (SECONDS - ini) ))
+            [ $(( SECONDS + espera )) -ge $fim ] && break
+            [ $espera -gt 0 ] && sleep $espera
+          done
+          [ $ok -eq 1 ]
+
+      - name: Salvar diagnóstico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-adjunto-continuo
+          path: |
+            erro.png
+            erro.html
+          if-no-files-found: ignore
+
+      - name: Chamar a próxima rodada
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run adjunto-continuo.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
