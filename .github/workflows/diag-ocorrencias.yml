@@ -1,0 +1,18 @@
+name: Diagnóstico ocorrências (E193)
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install && npx playwright install --with-deps chromium
+      - env:
+          E193_USER: ${{ secrets.E193_USER }}
+          E193_PASS: ${{ secrets.E193_PASS }}
+        run: node diag-ocorrencias.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: diag-ocorrencias, path: diag/ }
