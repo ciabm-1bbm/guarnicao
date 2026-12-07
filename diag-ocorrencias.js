@@ -17,6 +17,23 @@ const { BASE, login, abrirNavegador, fecharAvisos } = require('./e193-login');
       .filter(x => x.t || x.o));
     fs.writeFileSync('diag/menu.json', JSON.stringify(links, null, 1));
     console.log('MENU:'); links.forEach(l => console.log(' -', l.t, '|', l.h, '|', l.o));
+    // Relatórios (gestão): lista de relatórios disponíveis
+    await page.goto(BASE + '/index.php?modulo=.%2Fmodulos%2Fgestao%2Findex.php&rotina=6&complemento=', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(4000); await fecharAvisos(page); await salvar('02-relatorios');
+    const rels = await page.evaluate(() => [...document.querySelectorAll('a,[onclick]')].map(a => ((a.innerText||'').replace(/\s+/g,' ').trim().slice(0,70)) + ' | ' + (a.getAttribute('href')||'') + ' | ' + (a.getAttribute('onclick')||'').slice(0,140)).filter(x => /relat|ocorr|busca|consult|pendent|gestao/i.test(x)));
+    console.log('RELATORIOS:'); rels.forEach(r => console.log(' -', r));
+    // Busca de ocorrências
+    await page.evaluate(() => { try { loadModulo('rel', '57', 'busca_ocorrencias.php'); } catch (e) {} });
+    await page.waitForTimeout(8000); await salvar('03-busca');
+    const ctr = await page.evaluate(() => [...document.querySelectorAll('button,select,input,[role=tab],.nav-link,th')].map(e => ({
+      tag: e.tagName, id: e.id, name: e.name, type: e.type, t: (e.innerText || e.value || e.placeholder || '').replace(/\s+/g,' ').trim().slice(0,60),
+      o: (e.getAttribute('onclick') || '').slice(0,120),
+      opts: e.tagName === 'SELECT' ? [...e.options].map(o => o.value + '=' + o.text).slice(0, 25) : undefined })));
+    console.log('BUSCA CONTROLES:'); ctr.forEach(c => console.log(' -', JSON.stringify(c)));
+    const linhas = await page.evaluate(() => [...document.querySelectorAll('table tbody tr')].slice(0, 15).map(tr => tr.innerText.replace(/\s+/g,' ').trim().slice(0, 220)));
+    console.log('BUSCA LINHAS:'); linhas.forEach(l => console.log(' -', l));
+    const fns = await page.evaluate(() => Object.keys(window).filter(k => typeof window[k] === 'function' && /busca|ocorr|filtr|pesq|carreg|list/i.test(k)).map(k => k + ': ' + String(window[k]).slice(0, 600)));
+    console.log('BUSCA FUNCOES:'); fns.forEach(f => console.log(' =', f));
     await page.goto(BASE + '/aodc/oc.php', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(6000);
     await salvar('01-oc');
     const ctrls = await page.evaluate(() => [...document.querySelectorAll('button,select,input,a,[role=tab],label')].map(e => ({
