@@ -9,6 +9,8 @@
 //  Duas fontes:
 //   1) Relatórios › Parametrizado Geral, abrangência BBM — ocorrências
 //      FINALIZADAS, com as colunas Obm. e Hora (que vêm escondidas na tela).
+//   1b) Relatórios › Ocorrências Pendentes, escopo BBM — abertas e ainda não
+//      finalizadas (em andamento ou encerradas aguardando finalização).
 //   2) Monitoramento › Ocorrências (/aodc/oc.php) — as que ainda estão
 //      ABERTAS em Porto Alegre, para o relatório não sair baixo só porque a
 //      guarnição ainda não fechou o atendimento. Vão marcadas "em andamento".
@@ -127,6 +129,56 @@ async function coletarFinalizadas(page, inicio, fim) {
   return [...porOc.values()];
 }
 
+// Ocorrências PENDENTES (abertas e ainda não finalizadas no E193), da tela
+// Relatórios › Ocorrências Pendentes, com escopo BBM. Cobre o buraco entre o
+// Parametrizado (só finalizadas) e o oc.php (só com viatura empenhada agora):
+// ocorrência já encerrada pela guarnição mas ainda não finalizada não aparecia
+// em nenhuma das duas.
+const URL_PENDENTES = BASE + '/index.php?modulo=.%2Fmodulos%2Fgestao%2Fbusca_ocorrencias.php&rotina=57&complemento=';
+async function coletarPendentes(page, inicioBR, fimBR) {
+  console.log('Ocorrências pendentes (busca_ocorrencias, escopo BBM)...');
+  await page.goto(URL_PENDENTES, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#btn_cons', { timeout: 30000 });
+  await page.waitForTimeout(2500);
+  await fecharAvisos(page).catch(() => {});
+  // Escopo: OBM (só a lotação do usuário) → BBM (o batalhão inteiro).
+  for (let i = 0; i < 2; i++) {
+    const esc = await page.$eval('#escopo_pendencias', e => e.value).catch(() => '');
+    if (esc === 'bbm') break;
+    await page.click('#alternar_escopo_pendencias').catch(() => {});
+    await page.waitForTimeout(2500);
+  }
+  const iso = br => br.split('/').reverse().join('-');
+  await page.evaluate(([a, b]) => {
+    for (const [id, v] of [['dt_inicial', a], ['dt_final', b]]) {
+      const e = document.getElementById(id); if (!e) continue;
+      e.value = v; e.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }, [iso(inicioBR), iso(fimBR)]);
+  const [resp] = await Promise.all([
+    page.waitForResponse(r => r.url().includes('cons_ocorrencias.php'), { timeout: 45000 }),
+    page.click('#btn_cons'),
+  ]);
+  const lista = await resp.json().catch(() => null);
+  if (!Array.isArray(lista)) throw new Error('resposta das pendentes fora do esperado');
+  const porOc = new Map();
+  for (const l of lista) {
+    const oc = String(l.id_ocorrencia || '');
+    if (!/^\d+$/.test(oc) || String(l.nr_batalhao || '1') !== '1') continue;
+    const vtr = String(l.nm_viatura || '').trim();
+    if (porOc.has(oc)) { const o = porOc.get(oc); if (vtr && !o.viaturas.includes(vtr)) o.viaturas.push(vtr); continue; }
+    const encerrada = /ENCERRAD/i.test(l.de_encerrada || '');
+    porOc.set(oc, {
+      oc, data: brParaIso(l.dt_ocorrencia || ''), hora: String(l.tm_ocorrencia || '').slice(0, 5),
+      tipo: l.nm_tp_emergencia || '', bairro: l.nm_bairro || '', local: String(l.nm_logra || '').trim(),
+      viaturas: vtr ? [vtr] : [], obm: l.nm_obm || '', pelotao: ultimoTrecho(l.nm_obm || ''),
+      situacao: encerrada ? 'encerrada (aguardando finalização)' : 'em andamento',
+    });
+  }
+  console.log(`Pendentes do 1º BBM: ${porOc.size} (${lista.length} linhas)`);
+  return [...porOc.values()];
+}
+
 async function coletarAbertas(page) {
   console.log('Ocorrências em andamento (oc.php)...');
   await page.goto(URL_ABERTAS, { waitUntil: 'domcontentloaded' }); // a página se atualiza sozinha: nunca fica "networkidle"
@@ -172,26 +224,39 @@ async function coletarAbertas(page) {
       throw new Error('Nenhuma ocorrência lida — arquivo anterior mantido');
     }
 
+    let pendentes = [];
+    try { pendentes = await coletarPendentes(page, inicio, fim); }
+    catch (e) { console.log('Aviso: não li as ocorrências pendentes:', e.message); await salvarDiagnostico(page, 'pendentes: ' + e.message); }
     let abertas = [];
     try { abertas = await coletarAbertas(page); }
     catch (e) { console.log('Aviso: não li as ocorrências em andamento:', e.message); }
     const jaTem = new Set(finalizadas.map(o => o.oc));
-    abertas = abertas.filter(o => !jaTem.has(o.oc));
+    pendentes = pendentes.filter(o => !jaTem.has(o.oc));
+    pendentes.forEach(o => jaTem.add(o.oc));
+    // oc.php completa a viatura/situação ao vivo e pega o que ainda não caiu nas pendentes
+    const porOcPend = new Map(pendentes.map(o => [o.oc, o]));
+    abertas = abertas.filter(o => {
+      const p = porOcPend.get(o.oc);
+      if (p) { o.viaturas.forEach(v => { if (!p.viaturas.includes(v)) p.viaturas.push(v); }); p.situacao = 'em andamento'; return false; }
+      return !jaTem.has(o.oc);
+    });
+    const naoFinalizadas = [...pendentes, ...abertas];
 
-    const ocorrencias = [...finalizadas, ...abertas]
+    const ocorrencias = [...finalizadas, ...naoFinalizadas]
       .sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora) || a.oc.localeCompare(b.oc));
 
     const saida = {
       geradoEm: new Date().toISOString(),
       periodo: { inicio, fim },
-      fonte: 'E193 — Parametrizado Geral (abrangência BBM) + /aodc/oc.php (em andamento, Porto Alegre)',
+      fonte: 'E193 — Parametrizado Geral (finalizadas, BBM) + Ocorrências Pendentes (abertas não finalizadas, BBM) + /aodc/oc.php (em andamento, Porto Alegre)',
       totalFinalizadas: finalizadas.length,
-      totalEmAndamento: abertas.length,
+      totalEmAndamento: naoFinalizadas.length,
+      totalPendentes: pendentes.length,
       ocorrencias,
     };
     fs.mkdirSync(path.dirname(SAIDA), { recursive: true });
     fs.writeFileSync(SAIDA, JSON.stringify(saida, null, 1), 'utf8');
-    console.log(`✅ Gravado ${SAIDA}: ${finalizadas.length} finalizadas + ${abertas.length} em andamento.`);
+    console.log(`✅ Gravado ${SAIDA}: ${finalizadas.length} finalizadas + ${naoFinalizadas.length} não finalizadas (${pendentes.length} das pendentes).`);
   } catch (err) {
     console.error('Erro durante a coleta:', err.message);
     process.exitCode = 1;
