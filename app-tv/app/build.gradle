@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'br.rs.cbm.ciabm1bbm'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'br.rs.cbm.ciabm1bbm.tv'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    buildTypes {
+        // Assinado com a chave de depuração: instala direto pelo pendrive.
+        release { minifyEnabled false; signingConfig signingConfigs.debug }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
