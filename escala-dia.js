@@ -100,18 +100,21 @@ async function filtrarELer(page) {
       if (tr.classList.contains('dtrg-level-2')) { vtr = tr.innerText.split('(')[0].trim(); continue; }
       if (!(tr.classList.contains('odd') || tr.classList.contains('even'))) continue;
       const c = tr.querySelectorAll('td');
+      // 1ª coluna = Id Funcional: vai na frente do nome ("2994739 SGT TRINDADE").
+      const idf = ((c[0]?.innerText || '').match(/\b\d{7}\b/) || tr.innerText.match(/\b\d{7}\b/) || [''])[0];
+      const comId = n => (idf && n && n !== 'ND') ? idf + ' ' + n : n;
       if (c.length >= 7) {
         let nome = c[1]?.innerText.trim() || '', func = c[2]?.innerText.trim() || '';
         const hi = c[4]?.innerText.trim() || '', hf = c[6]?.innerText.trim() || '';
         if (!nome || nome === 'ND' || !func) {
           const m = tr.innerText.replace(/\n/g, ' ').match(RE); if (m) nome = m[0].trim(); if (!func) func = 'ND';
         }
-        if (nome && nome !== 'ND') out.push({ obm, vtr, nome, func, horario: hi && hf ? `${hi} ${hf}` : hi });
+        if (nome && nome !== 'ND') out.push({ obm, vtr, nome: comId(nome), func, id: idf, horario: hi && hf ? `${hi} ${hf}` : hi });
       } else {
         const tx = tr.innerText.replace(/\n/g, ' ').trim();
         const hs = tx.match(/\b\d{2}:\d{2}\b/g) || [];
         const m = tx.match(RE);
-        if (m) out.push({ obm, vtr, nome: m[0].trim(), func: 'ND', horario: hs.join(' ') });
+        if (m) out.push({ obm, vtr, nome: comId(m[0].trim()), func: 'ND', id: idf, horario: hs.join(' ') });
       }
     }
     return out;
