@@ -150,6 +150,11 @@ async function ciclo(page) {
 
         if (tr.classList.contains('odd') || tr.classList.contains('even')) {
           const cells = tr.querySelectorAll('td');
+          // 1ª coluna da escala = Id Funcional (Id/CPF). Vai na frente do nome
+          // ("2994739 SGT TRINDADE"), formato que as páginas já entendem: é por
+          // ele que o painel acha a foto 3x4 de cada militar.
+          const idf = ((cells[0]?.innerText || '').match(/\b\d{7}\b/) || tr.innerText.match(/\b\d{7}\b/) || [''])[0];
+          const comId = n => (idf && n && n !== 'ND') ? idf + ' ' + n : n;
           if (cells.length >= 7) {
             let nome   = cells[1]?.innerText.trim() || '';
             let funcao = cells[2]?.innerText.trim() || '';
@@ -164,7 +169,7 @@ async function ciclo(page) {
               if (!funcao) funcao = 'ND';
             }
             if (nome && nome !== 'ND') {
-              out.push({ obm: obmAtual, vtr: vtrAtual, nome, func: funcao, horario, timestamp_extracao: ts() });
+              out.push({ obm: obmAtual, vtr: vtrAtual, nome: comId(nome), func: funcao, horario, id: idf, timestamp_extracao: ts() });
             }
           } else {
             const textoLinha = tr.innerText.replace(/\n/g, ' ').trim();
@@ -179,7 +184,7 @@ async function ciclo(page) {
             func = func.replace(/\d{2}\/\d{2}\/\d{4}/g, '').replace(/[0-9]{7}/g, '').replace(/[-]/g, '').trim();
             if (func.length < 3) func = 'ND';
             if (nome !== 'ND') {
-              out.push({ obm: obmAtual, vtr: vtrAtual, nome, func, horario, timestamp_extracao: ts() });
+              out.push({ obm: obmAtual, vtr: vtrAtual, nome: comId(nome), func, horario, id: idf, timestamp_extracao: ts() });
             }
           }
         }
