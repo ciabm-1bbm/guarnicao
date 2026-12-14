@@ -26,7 +26,7 @@ import android.webkit.WebViewClient;
  */
 public class MainActivity extends Activity {
 
-    private static final String INICIO = "https://ciabm-1bbm.github.io/site/";
+    private static final String INICIO = "https://ciabm-1bbm.github.io/site2027/";
     // O site reconhece esta marca e monta as páginas como numa tela Full HD
     // (1920 px), em vez do leiaute de celular.
     private static final String MARCA_APP = " CIA1BBM-TV/1.0";
