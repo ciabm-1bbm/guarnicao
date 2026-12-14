@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REPO_SITE: ciabm-1bbm/site2027
+  REPO_SITE: ciabm-1bbm/site
   ARQUIVO: dados/RELATORIO_ADJUNTO.json
 
 jobs:
