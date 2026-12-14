@@ -33,6 +33,10 @@ function dataBR(offsetDias = 0) {
 const brParaIso = s => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
 const ultimoTrecho = s => (s || '').split('/').pop().trim();
 
+// Só o 1º BBM (Porto Alegre). O E193 às vezes devolve o estado inteiro mesmo
+// com a abrangência em BBM, então o filtro final é sempre pela OBM da linha.
+const eh1BBM = obm => /^\s*1\s*[º°o]?\s*BBM\b/i.test(String(obm || ''));
+
 async function coletarFinalizadas(page, inicio, fim) {
   console.log(`Parametrizado Geral (BBM) de ${inicio} até ${fim}...`);
   await page.goto(URL_PARAM, { waitUntil: 'networkidle' });
@@ -104,9 +108,11 @@ async function coletarFinalizadas(page, inicio, fim) {
 
   // Uma ocorrência com duas viaturas vem em duas linhas: agrupa pelo número.
   const porOc = new Map();
+  let fora = 0;
   for (const l of res.linhas) {
     const oc = l['Nº Oc.'];
     if (!/^\d+$/.test(oc)) continue;
+    if (!eh1BBM(l['Obm.'])) { fora++; continue; }
     const viat = (l['Viaturas'] || '').trim();
     if (porOc.has(oc)) {
       const o = porOc.get(oc);
@@ -126,6 +132,7 @@ async function coletarFinalizadas(page, inicio, fim) {
       situacao: 'finalizada',
     });
   }
+  if (fora) console.log(`Descartadas ${fora} linhas de outras OBMs (fora do 1º BBM).`);
   return [...porOc.values()];
 }
 
@@ -164,7 +171,7 @@ async function coletarPendentes(page, inicioBR, fimBR) {
   const porOc = new Map();
   for (const l of lista) {
     const oc = String(l.id_ocorrencia || '');
-    if (!/^\d+$/.test(oc) || String(l.nr_batalhao || '1') !== '1') continue;
+    if (!/^\d+$/.test(oc) || !eh1BBM(l.nm_obm)) continue;
     const vtr = String(l.nm_viatura || '').trim();
     if (porOc.has(oc)) { const o = porOc.get(oc); if (vtr && !o.viaturas.includes(vtr)) o.viaturas.push(vtr); continue; }
     const encerrada = /ENCERRAD/i.test(l.de_encerrada || '');
