@@ -16,6 +16,6 @@ git config user.name  "coletor-adjunto"
 git config user.email "actions@users.noreply.github.com"
 git add -A
 git commit -qm "Ao vivo (adjunto) — $(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
-git push -qf "https://x-access-token:${TOKEN_SITE}@github.com/ciabm-1bbm/site.git" HEAD:ao-vivo-adjunto
+git push -qf "https://x-access-token:${TOKEN_SITE}@github.com/ciabm-1bbm/site2027.git" HEAD:ao-vivo-adjunto
 echo "Publicado: ${ARQS[*]}"
 cd / && rm -rf "$D"
